@@ -1,0 +1,49 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: backend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pip-audit
+      - run: python -m pytest -q
+      - run: pip-audit -r requirements.txt
+  postgres:
+    # SQLite does not enforce foreign keys or run the real migrations; production is PostgreSQL.
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: backend}}
+    services:
+      db:
+        image: postgres:16
+        env: {POSTGRES_USER: tp, POSTGRES_PASSWORD: tp, POSTGRES_DB: tp}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tp" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://tp:tp@localhost:5432/tp
+      SECRET_KEY: ci-secret-key-ci-secret-key-ci-secret-key-0000
+      ENCRYPTION_KEY: 0Wt3DrP0iyKqVvJTFo2l6rJc4bM3a7y3o0jv3G2zJ9k=
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: alembic upgrade head   # a fresh database must migrate cleanly
+      - run: alembic check          # and match the models
+      - run: alembic downgrade 0010 && alembic upgrade head
+      - run: python -m pytest -q    # SQLite
+      - run: python -m pytest -q    # PostgreSQL (the tests recreate every table, so use a scratch database)
+        env: {TEST_DATABASE_URL: "postgresql+psycopg://tp:tp@localhost:5432/tp"}
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --audit-level=high

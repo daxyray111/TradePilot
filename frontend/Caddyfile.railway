@@ -1,0 +1,31 @@
+# Railway terminates HTTPS itself, so Caddy only serves plain HTTP on $PORT and proxies /api to the backend.
+{
+	auto_https off
+	admin off
+	servers {
+		trusted_proxies static private_ranges 100.64.0.0/10
+	}
+}
+
+:{$PORT} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	request_body {
+		max_size 1MB
+	}
+	handle /api/* {
+		reverse_proxy {$API_URL}
+	}
+	handle /health {
+		reverse_proxy {$API_URL}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

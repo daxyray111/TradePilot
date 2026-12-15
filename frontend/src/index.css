@@ -1,0 +1,35 @@
+@import "tailwindcss";
+@theme {
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --color-hull: #070d18;
+  --color-deck: #0e1726;
+  --color-line: #1e2b42;
+  --color-mist: #8494ad;
+  --color-go: #34c38f;
+  --color-ink: #f1f5f9;
+  --color-buy: #2962ff;
+  --color-sell: #f23645;
+  --color-bid: #5d8bff;
+}
+:root[data-theme="light"] { --color-hull: #f2f4f8; --color-deck: #ffffff; --color-line: #dfe4ec; --color-mist: #56657e; --color-go: #0b7a56; --color-ink: #121a29; }
+body { @apply bg-hull text-ink font-sans text-[13px] tabular-nums; }
+@layer components {
+  .panel { @apply bg-deck border border-line rounded-sm p-3; }
+  .field { @apply w-full bg-hull border border-line rounded px-2 py-1.5; }
+  .btn { @apply bg-go text-hull font-semibold rounded px-4 py-2 cursor-pointer disabled:opacity-50; }
+  .link { @apply text-go underline cursor-pointer; }
+}
+:focus-visible { outline: 2px solid var(--color-go); outline-offset: 2px; }
+
+/* Feedback for every click */
+button:not(:disabled) { cursor: pointer; }
+button:not(:disabled):hover { filter: brightness(1.1); }
+button:not(:disabled):active { transform: translateY(1px); }
+button[aria-busy="true"] { opacity: 0.6; pointer-events: none; }
+body[data-working]::before { content: ""; position: fixed; inset: 0 0 auto; height: 3px; z-index: 50; background: var(--color-go); animation: working 0.9s ease-in-out infinite alternate; }
+@keyframes working { from { opacity: 0.25; } to { opacity: 1; } }
+:root[data-theme="light"] .text-amber-300 { color: #92400e; }
+
+/* Trading Terminal: a darker, charting-style palette (dark mode only) */
+:root:not([data-theme="light"]) .tv { --color-hull: #131722; --color-deck: #1e222d; --color-line: #2a2e39; --color-mist: #787b86; --color-go: #26a69a; --color-ink: #d1d4dc; }
+:root[data-theme="light"] .tv { --color-buy: #1e53e5; --color-sell: #d32f2f; --color-bid: #1e53e5; }

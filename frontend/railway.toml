@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.railway"
+
+[deploy]
+healthcheckPath = "/health"  # proxied to the backend, so the site is only "healthy" when the API and database are
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"

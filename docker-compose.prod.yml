@@ -1,0 +1,57 @@
+x-defaults: &defaults
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+services:
+  db:
+    <<: *defaults
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tradepilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: tradepilot
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "tradepilot"], interval: 5s}
+  api:
+    <<: *defaults
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://tradepilot:${POSTGRES_PASSWORD}@db:5432/tradepilot
+      COOKIE_SECURE: "true"
+      CORS_ORIGINS: '["https://${DOMAIN:?set in .env}"]'
+      FORWARDED_ALLOW_IPS: "*" # safe only because the API port is not published
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+  web:
+    <<: *defaults
+    build: ./frontend
+    environment:
+      DOMAIN: ${DOMAIN:?set in .env}
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    depends_on: [api]
+  backup:
+    <<: *defaults
+    image: postgres:16
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [./backups:/backups]
+    depends_on: {db: {condition: service_healthy}}
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        umask 077
+        while true; do
+          f=/backups/tradepilot-$$(date +%Y%m%d-%H%M%S).dump
+          if pg_dump -h db -U tradepilot -Fc tradepilot > $$f.tmp; then
+            mv $$f.tmp $$f
+            find /backups -name '*.dump' -mtime +14 -delete
+          else
+            echo "BACKUP FAILED"; rm -f $$f.tmp
+          fi
+          sleep 86400
+        done
+volumes: {pgdata: {}, caddy: {}}

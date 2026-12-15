@@ -1,0 +1,8 @@
+.env
+__pycache__/
+.venv/
+*.db
+outbox/
+node_modules/
+dist/
+backups/
