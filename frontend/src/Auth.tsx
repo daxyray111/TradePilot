@@ -111,9 +111,9 @@ export default function Auth({ onLogin }: { onLogin: () => void }) {
           {mode !== 'login' && mode !== 'register' && (
             <button type="button" className="link" onClick={() => go('login')}>Back to sign in</button>
           )}
-          <a className="link ml-auto" href={admin ? '/' : '/owner'}>{admin ? 'Trader sign in' : 'Administrator? Sign in here'}</a>
+          {admin && <a className="link ml-auto" href="/">Trader sign in</a>}
         </div>
-        <Status />
+        {admin && <Status />}
       </form>
     </main>
   )
