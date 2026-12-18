@@ -58,7 +58,7 @@ function ProChart({ symbol, frame, area }: { symbol: string; frame: string; area
     // text on each pane, like the legend lines of a professional terminal
     const legends = [0, 1, 2].map(i => {
       const el = document.createElement('div')
-      el.style.cssText = 'position:absolute;left:8px;top:4px;z-index:3;font-size:12px;line-height:1.55;pointer-events:none'
+      el.style.cssText = `position:absolute;left:8px;top:4px;z-index:3;font-size:${window.matchMedia('(max-width: 1023px)').matches ? 9 : 12}px;line-height:1.55;pointer-events:none`
       const host = c.panes()[i]?.getHTMLElement()
       if (host) { host.style.position = 'relative'; host.appendChild(el) }
       return el
@@ -120,8 +120,8 @@ function ProChart({ symbol, frame, area }: { symbol: string; frame: string; area
     if (r) t.setVisibleLogicalRange({ from: r.to - (r.to - r.from) * factor, to: r.to })
   }
   const clear = () => { const r = ref.current!; r.marks.forEach(m => r.price.removePriceLine(m)); r.drawn.forEach(s => r.c.removeSeries(s)); r.marks = []; r.drawn = []; first.current = null }
-  return <div className="flex flex-1 min-w-0 min-h-[34rem] lg:min-h-0">
-    <div className="flex flex-col gap-1 p-1 bg-deck border-r border-line">
+  return <div className="flex flex-1 min-w-0 min-h-0">
+    <div className="hidden lg:flex flex-col gap-1 p-1 bg-deck border-r border-line">
       <Tool label="Cursor" path="M5 3l14 8-6 2-2 6z" on={!tool} onClick={() => { first.current = null; setTool('') }} />
       <Tool label="Trend line (click two points)" path="M4 19L20 5M4 19h0M20 5h0" on={tool === 'trend'} onClick={() => pick('trend')} />
       <Tool label="Horizontal line (then click the chart)" path="M3 12h18M7 9v6" on={tool === 'line'} onClick={() => pick('line')} />
@@ -242,6 +242,140 @@ function Details({ symbol, frame, last, change }: { symbol: string; frame: strin
   </div>
 }
 
+type Quote = { symbol: string; price: number; change_percent: number }
+type MobileView = 'Quotes' | 'Chart' | 'Trade' | 'History'
+type MobileNavItem = { label: string; icon: string; view?: MobileView; page?: string }
+
+const mobileNavItems: MobileNavItem[] = [
+  { label: 'Quotes', icon: 'M4 5h16M4 12h16M4 19h16', view: 'Quotes' },
+  { label: 'Chart', icon: 'M3 17l6-6 4 4 8-8M15 7h6v6', view: 'Chart' },
+  { label: 'Trade', icon: 'M4 12h16M12 4v16M7 7h.01M17 17h.01', view: 'Trade' },
+  { label: 'History', icon: 'M3 12a9 9 0 1 0 3-6.7M3 3v4h4M12 7v5l3 2', view: 'History' },
+  { label: 'Markets', icon: 'M3 17l6-6 4 4 8-8', page: 'Markets' },
+  { label: 'Alerts', icon: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4', page: 'Notifications' },
+  { label: 'Account', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c1-9 15-9 16 0', page: 'Portfolio' },
+  { label: 'Settings', icon: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', page: 'Settings' },
+]
+
+function MobileQuotes({ quotes, error, symbol, onSelect }: {
+  quotes: Quote[]; error: boolean; symbol: string; onSelect: (s: string) => void
+}) {
+  return <aside className="flex h-full min-h-0 flex-col overflow-hidden bg-deck">
+    <h2 className="shrink-0 border-b border-line px-2 py-1.5 font-semibold">Quotes</h2>
+    {error && <p className="px-2 py-1 text-[10px] text-amber-300">Prices unavailable.</p>}
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {quotes.map(p => {
+        const pct = Number(p.change_percent), price = Number(p.price)
+        const tone = pct < 0 ? 'text-sell' : 'text-go'
+        return <button key={p.symbol} aria-pressed={p.symbol === symbol} onClick={() => onSelect(p.symbol)}
+          className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1 border-b border-line px-1.5 py-1.5 text-left ${p.symbol === symbol ? 'bg-hull' : ''}`}>
+          <span className="min-w-0">
+            <span className="block truncate text-[10px] font-semibold">{p.symbol}</span>
+            <span className={`block truncate text-[10px] ${tone}`}>{fmt(price)}</span>
+          </span>
+          <span className={`text-right text-[9px] ${tone}`}>{pct.toFixed(2)}%</span>
+        </button>
+      })}
+    </div>
+  </aside>
+}
+
+function MobileTerminal({ onMenu, go, unread, symbol, setSymbol, frame, setFrame, area, setArea,
+  quotes, priceError, equity, last, change }: {
+  onMenu: () => void; go: (page: string) => void; unread?: number
+  symbol: string; setSymbol: (s: string) => void; frame: string; setFrame: (f: string) => void
+  area: boolean; setArea: (area: boolean) => void; quotes: Quote[]; priceError: boolean
+  equity?: number; last?: number; change: number
+}) {
+  const [view, setView] = useState<MobileView>('Chart')
+  const [panel, setPanel] = useState<'Positions' | 'Orders' | 'Trade'>('Orders')
+  const [history, setHistory] = useState<'Positions' | 'Orders'>('Orders')
+
+  function navigate(item: MobileNavItem) {
+    if (item.view) setView(item.view)
+    else if (item.page) go(item.page)
+  }
+
+  return <div className="tv flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden bg-hull text-[13px] text-ink">
+    <header className="shrink-0 border-b border-line bg-deck">
+      <div className="flex items-center gap-1 px-1 py-1">
+        <Tool label="Menu" path="M4 6h16M4 12h16M4 18h16" onClick={onMenu} />
+        <select aria-label="Instrument" value={symbol} onChange={e => setSymbol(e.target.value)}
+          className="field !h-8 !min-w-0 !flex-1 !w-24 truncate px-1 text-xs font-semibold">
+          {(quotes.length ? quotes : [{ symbol, price: 0, change_percent: 0 }]).map(p =>
+            <option key={p.symbol} value={p.symbol}>{p.symbol}</option>)}
+        </select>
+        <div className="min-w-0 text-right leading-tight">
+          <div className={change < 0 ? 'text-sell' : 'text-go'}>{fmt(last)}</div>
+          <div className={`text-[9px] ${change < 0 ? 'text-sell' : 'text-go'}`}>{change.toFixed(2)}%</div>
+        </div>
+        <span className="rounded bg-buy px-1.5 py-1 text-[9px] font-semibold text-white">PAPER</span>
+      </div>
+      <div className="flex items-center gap-1 overflow-x-auto border-t border-line px-1 py-1 [scrollbar-width:none]">
+        {frames.map(f => <button key={f} aria-pressed={f === frame} onClick={() => setFrame(f)}
+          className={`shrink-0 rounded px-2 py-1 text-[10px] ${f === frame ? 'bg-hull text-go' : 'text-mist'}`}>{f}</button>)}
+        <button className="shrink-0 px-2 py-1 text-[10px] text-mist" onClick={() => setArea(!area)}>
+          {area ? 'Candles' : 'Line'}
+        </button>
+        <span className="ml-auto shrink-0 px-1 text-[9px] text-mist">{equity == null ? '—' : fmt(equity)} USDT</span>
+      </div>
+    </header>
+
+    <main className="flex min-h-0 flex-1 flex-col">
+      {view === 'Chart' && <div className="grid min-h-0 flex-1 grid-cols-[minmax(6rem,36%)_minmax(0,1fr)] grid-rows-[55%_45%]">
+        <div className="col-start-1 row-start-1 min-h-0 border-r border-line">
+          <MobileQuotes quotes={quotes} error={priceError} symbol={symbol} onSelect={setSymbol} />
+        </div>
+        <section className="col-start-2 row-start-1 flex min-h-0 min-w-0 flex-col">
+          <div className="shrink-0 truncate border-b border-line px-1 py-1 text-[9px] text-mist">
+            {symbol} · {frame} · {last == null ? 'Loading price…' : fmt(last)}
+          </div>
+          <ProChart symbol={symbol} frame={frame} area={area} />
+        </section>
+        <section className="col-span-2 row-start-2 flex min-h-0 flex-col border-t border-line bg-deck">
+          <div className="flex shrink-0 gap-3 overflow-x-auto border-b border-line px-2">
+            {(['Positions', 'Orders', 'Trade'] as const).map(t =>
+              <button key={t} aria-pressed={panel === t} onClick={() => setPanel(t)}
+                className={`shrink-0 border-b-2 py-1.5 text-[11px] ${panel === t ? 'border-go' : 'border-transparent text-mist'}`}>{t}</button>)}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto p-1">
+            {panel === 'Positions' ? <Positions /> : panel === 'Orders' ? <Orders /> : <Ladder key={symbol} symbol={symbol} last={last} />}
+          </div>
+        </section>
+      </div>}
+
+      {view === 'Quotes' && <div className="min-h-0 flex-1 overflow-y-auto">
+        <MobileQuotes quotes={quotes} error={priceError} symbol={symbol} onSelect={setSymbol} />
+        <Details symbol={symbol} frame={frame} last={last} change={change} />
+      </div>}
+
+      {view === 'Trade' && <div className="min-h-0 flex-1 overflow-y-auto">
+        <Ladder key={symbol} symbol={symbol} last={last} />
+      </div>}
+
+      {view === 'History' && <section className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 gap-3 border-b border-line bg-deck px-2">
+          {(['Positions', 'Orders'] as const).map(t =>
+            <button key={t} aria-pressed={history === t} onClick={() => setHistory(t)}
+              className={`border-b-2 py-2 text-xs ${history === t ? 'border-go' : 'border-transparent text-mist'}`}>{t}</button>)}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-1">{history === 'Positions' ? <Positions /> : <Orders />}</div>
+      </section>}
+    </main>
+
+    <nav aria-label="Mobile trading navigation" className="grid shrink-0 grid-cols-8 border-t border-line bg-deck pb-[env(safe-area-inset-bottom)]">
+      {mobileNavItems.map(item => <button key={item.label} aria-label={item.label}
+        aria-current={item.view === view ? 'page' : undefined} onClick={() => navigate(item)}
+        className={`flex min-w-0 flex-col items-center gap-0.5 px-0.5 py-1 ${item.view === view ? 'text-go' : 'text-mist'}`}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={item.icon} />
+        </svg>
+        <span className="truncate text-[8px]">{item.label === 'Alerts' && unread ? `Alerts ${unread}` : item.label}</span>
+      </button>)}
+    </nav>
+  </div>
+}
+
 export default function Pro({ onMenu, go, unread }: { onMenu: () => void; go: (page: string) => void; unread?: number }) {
   const [symbol, setSymbol] = useState('BTCUSDT')
   const [frame, setFrame] = useState('1d')
@@ -249,10 +383,21 @@ export default function Pro({ onMenu, go, unread }: { onMenu: () => void; go: (p
   const [ladder, setLadder] = useState(true)
   const [watch, setWatch] = useState(true)
   const [tab, setTab] = useState('')
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 1023px)').matches)
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1023px)')
+    const update = () => setMobile(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
   const prices = useQuery({ queryKey: ['prices'], refetchInterval: 10000, queryFn: () => api('/markets/prices') })
   const equity = useQuery({ queryKey: ['portfolio'], refetchInterval: 5000, queryFn: () => api('/portfolio') }).data?.equity
   const row = prices.data?.prices.find((p: any) => p.symbol === symbol)
   const last = row && !prices.error ? Number(row.price) : undefined
+  if (mobile) return <MobileTerminal onMenu={onMenu} go={go} unread={unread} symbol={symbol} setSymbol={setSymbol}
+    frame={frame} setFrame={setFrame} area={area} setArea={setArea} quotes={prices.data?.prices ?? []}
+    priceError={!!prices.error} equity={equity == null ? undefined : Number(equity)} last={last}
+    change={Number(row?.change_percent ?? 0)} />
   return <div className="tv flex flex-col lg:h-screen text-[13px] bg-hull text-ink">
     <header className="flex flex-wrap items-center gap-1 bg-deck border-b border-line px-1">
       <Tool label="Menu" path="M4 6h16M4 12h16M4 18h16" onClick={onMenu} />
