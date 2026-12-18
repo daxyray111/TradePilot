@@ -86,7 +86,7 @@ export default function Auth({ onLogin }: { onLogin: () => void }) {
   return (
     <main className="min-h-screen grid place-items-center p-4">
       <form key={mode} onSubmit={submit} className="panel w-full max-w-sm space-y-3">
-        <h1 className="text-2xl font-semibold">TradePilot AI{admin && <span className="text-go"> Admin</span>}</h1>
+        <h1 className="text-2xl font-semibold">TradePilotForex{admin && <span className="text-go"> Admin</span>}</h1>
         {(
           <div role="tablist" className="grid grid-cols-2 gap-1 text-sm">
             {(['login', 'register'] as const).map(k => (
