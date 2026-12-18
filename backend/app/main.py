@@ -4,7 +4,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from .db import get_db
 from fastapi.middleware.cors import CORSMiddleware
-from .auth import router
+from .auth import router, seed_owner
 from .sharing import router as sharing_router
 from .config import settings
 from .notifications import mailer, router as notification_router
@@ -20,6 +20,10 @@ from .broker_hub import router as hub_router
 async def lifespan(_):
     if not (settings.resend_api_key or settings.smtp_host):
         logging.warning("No RESEND_API_KEY or SMTP_HOST: emails (verification, password reset) are only written to ./outbox")
+    try:
+        seed_owner()
+    except Exception:
+        logging.exception("Could not prepare the owner account")
     tasks = [asyncio.create_task(matcher()), asyncio.create_task(runner()), asyncio.create_task(mailer())]
     yield
     for task in tasks:

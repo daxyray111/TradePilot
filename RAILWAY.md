@@ -30,11 +30,17 @@ Generate the two secrets on your computer:
 | `PORT` | `8000` |
 | `HOST` | `::` (lets the frontend reach it over Railway's private network) |
 | `FORWARDED_ALLOW_IPS` | `*` |
-| `LIVE_TRADING` | `false` (keep it off) |
+| `LIVE_TRADING` | `false` = demo only. `true` lets each user link their own Binance account on the Broker page (money stays at Binance; each buy is capped at `LIVE_MAX_ORDER`). Only turn on after you have read the risk notes in `DEPLOY.md` |
 | `RESEND_API_KEY` | from https://resend.com (see "Email" below) |
 | `MAIL_FROM` | an address on a domain you verified in Resend, e.g. `TradePilot <no-reply@yourdomain.com>` |
 | `OWNER_EMAIL` | your email. When you register with it and verify it, you become Super Administrator |
 | `LLM_API_KEY` | optional, for AI commentary |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` (default): people sign up and sign in at once, no email needed. Set `true` only after email works |
+| `ADMIN_NAME`, `ADMIN_PASSWORD` | with `OWNER_EMAIL`, creates your Super Administrator account when the backend starts (password 8+ characters) |
+| `ADMIN_SECRET_CODE` | unlocks admin sign-up on `/admin`. Leave empty to disable |
+
+**Sign-in pages:** traders use `https://YOUR-DOMAIN/`; administrators use `https://YOUR-DOMAIN/admin`.
+Both pages show a Website / Server / Database check, so you can see at once whether the three are connected.
 
 Do **not** generate a public domain for the backend.
 

@@ -54,6 +54,22 @@ def rate_limit(key: str, limit: int = 10, window: int = 60):
     _hits[key].append(t)
 
 
+def rate_check(key: str, limit: int, window: int = 60):
+    """Block when `limit` failures were recorded in the window. Does not count this call."""
+    t = time.monotonic()
+    _hits[key] = [h for h in _hits[key] if t - h < window]
+    if len(_hits[key]) >= limit:
+        raise HTTPException(429, f"Too many failed attempts. Please wait {max(1, window // 60)} minute(s) and try again.")
+
+
+def rate_fail(key: str):
+    _hits[key].append(time.monotonic())
+
+
+def rate_clear(key: str):
+    _hits.pop(key, None)
+
+
 def use_totp(user: User, code: str) -> bool:
     """Accept a current code once only."""
     totp = pyotp.TOTP(fernet.decrypt(user.totp_secret.encode()).decode())

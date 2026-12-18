@@ -25,6 +25,39 @@ function Spark({ data, className = 'w-20 h-7' }: { data: number[]; className?: s
 
 const Pct = ({ v }: { v: number }) => <span className={v < 0 ? 'text-red-400' : 'text-go'}>{v > 0 ? '+' : ''}{v.toFixed(2)}%</span>
 
+// ------------------------------------------------------------------ Live account (real Binance account linked to this profile)
+function LiveAccount({ enabled, go }: { enabled: boolean; go: (page: string) => void }) {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState('')
+  const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<{ id: number; label: string; broker: string }[]>('/brokers/accounts') })
+  const live = accounts.data?.find(a => a.broker === 'binance_live')
+  const bal = useQuery({ queryKey: ['balances', live?.id], enabled: !!live, retry: false, queryFn: () => api<any[]>(`/brokers/accounts/${live!.id}/balances`) })
+  if (!enabled) return <section className="panel !p-5 space-y-1">
+    <h2 className="font-semibold text-base">Live trading account</h2>
+    <p className="text-mist">Live trading is switched off on this platform. The owner turns it on by setting <code>LIVE_TRADING=true</code> on the backend. Demo trading works fully.</p></section>
+  if (live) return <section className="panel !p-5 space-y-2">
+    <h2 className="font-semibold text-base">Live trading account <span className="text-red-400 text-sm">(REAL money)</span></h2>
+    <p>Linked: <strong>{live.label}</strong> (Binance). Your funds stay at Binance.</p>
+    <p className="text-sm text-mist">{bal.error ? (bal.error as Error).message : bal.data?.slice(0, 8).map(b => `${b.asset} ${Number(b.free)}`).join(', ') || 'No balances loaded.'}</p>
+    <button className="btn" onClick={() => go('Broker Connections')}>Trade on live account</button></section>
+  return <section className="panel !p-5">
+    <h2 className="font-semibold text-base">Open your live trading account</h2>
+    <p className="text-mist mb-2">Link your own Binance account to your TradePilot profile. Your money stays at Binance; TradePilot only places trades. In Binance, create an API key with <strong>trading allowed and withdrawals OFF</strong>.</p>
+    <form className="space-y-2 max-w-md" onSubmit={e => {
+      e.preventDefault()
+      const form = e.currentTarget
+      const v: Record<string, any> = Object.fromEntries([...new FormData(form)].filter(([, x]) => x))
+      api('/brokers/connect', { ...v, broker: 'binance_live', accept_risk: v.accept_risk === 'on' })
+        .then(() => { form.reset(); setMsg('Live account linked'); qc.invalidateQueries() }, err => setMsg(err.message))
+    }}>
+      {[['label', 'Name for this account', 'text'], ['api_key', 'Binance API key', 'password'], ['api_secret', 'Binance secret key', 'password'], ['password', 'Your TradePilot password', 'password']].map(([name, text, type]) =>
+        <label key={name} className="block text-sm text-mist">{text}<input name={name} type={type} required autoComplete="off" className="field text-ink" /></label>)}
+      <label className="flex gap-2 text-sm"><input type="checkbox" name="accept_risk" required /> I understand trading with real money can lose all of it.</label>
+      <button className="btn">Link live account</button>
+      <p role="status" className="text-sm text-red-400">{msg}</p>
+    </form></section>
+}
+
 // ------------------------------------------------------------------ Broker home
 export function BrokerHome({ go }: { go: (page: string) => void }) {
   const qc = useQueryClient()
@@ -45,11 +78,7 @@ export function BrokerHome({ go }: { go: (page: string) => void }) {
         <button className="btn" onClick={() => go('Portfolio')}>Deposit</button>
         <button className="btn !bg-hull !text-ink border border-line" onClick={() => go(mode === 'demo' ? 'Options' : 'Exchange')}>Trade</button></div>
     </section>
-    <section className="panel !p-5 flex flex-wrap items-center gap-3 justify-between">
-      <div><h2 className="font-semibold text-base">Set up and verify your profile</h2>
-        <p className="text-mist">Real accounts need a verified profile and a licensed payment provider.</p></div>
-      <button className="btn" onClick={() => setMsg(data?.real_enabled ? 'Real trading needs a verified profile and a payment provider, which are not configured yet.' : 'Real accounts are not enabled on this platform. Demo trading works fully.')}>Try real trading</button>
-    </section>
+    <LiveAccount enabled={!!data?.real_enabled} go={go} />
     <section><h2 className="font-semibold mb-2">Try demo trading</h2>
       <div className="grid gap-2 sm:grid-cols-3">
         {demos.map(a => <button key={a.id} className="panel text-left" onClick={() => go(a.kind === 'demo_options' ? 'Options' : 'Exchange')}>

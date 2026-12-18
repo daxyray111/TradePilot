@@ -22,6 +22,7 @@ class Connect(BaseModel):
     api_key: SecretStr = Field(min_length=10, max_length=200)
     api_secret: SecretStr = Field(min_length=10, max_length=200)
     password: SecretStr
+    accept_risk: bool = False  # must be true for a real-money account
 
 
 class Disconnect(BaseModel):
@@ -86,6 +87,12 @@ def connect(body: Connect, user=Depends(current_user), db=Depends(get_db)):
     if not check_password(user.password_hash, body.password.get_secret_value()):
         raise HTTPException(403, "Password is incorrect")
     allowed(body.broker)
+    if body.broker == "binance_live":
+        if not body.accept_risk:
+            raise HTTPException(400, "Please confirm you understand that real money can be lost")
+        if db.scalar(select(BrokerAccount.id).where(BrokerAccount.user_id == user.id, BrokerAccount.active,
+                                                   BrokerAccount.broker == "binance_live")):
+            raise HTTPException(409, "You already have a live account linked. Disconnect it first to link another")
     key, secret = body.api_key.get_secret_value(), body.api_secret.get_secret_value()
     ask(REGISTRY[body.broker](key, secret, transport).connect)  # verify before storing
     row = BrokerAccount(user_id=user.id, broker=body.broker, label=body.label,

@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-5-5"
     resend_api_key: str = ""  # email over HTTPS (Railway blocks SMTP on most plans); takes priority over SMTP_HOST
     owner_email: str = ""  # this address becomes Super Administrator
+    # Sign-up works without email by default. Set true only once RESEND_API_KEY / SMTP works.
+    require_email_verification: bool = False
+    # Administrator access. ADMIN_SECRET_CODE unlocks the separate admin sign-up page.
+    # OWNER_EMAIL + ADMIN_PASSWORD create (or promote) the first Super Administrator at startup.
+    admin_name: str = "Administrator"
+    admin_password: str = ""
+    admin_secret_code: str = ""
 
     @field_validator("database_url")
     @classmethod

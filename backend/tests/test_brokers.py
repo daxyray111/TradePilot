@@ -48,3 +48,34 @@ def test_testnet_orders(monkeypatch):
         assert c.get(f"{url}/orders").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_live_account_needs_switch_consent_and_is_single(monkeypatch):
+    from app import security
+    security._hits.clear()  # the connect rate limit is per user id and shared across tests
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        make_user(db)
+
+    def handler(request):
+        assert request.url.host == "api.binance.com"
+        if "apiRestrictions" in request.url.path:
+            return httpx.Response(200, json={"enableWithdrawals": False})
+        return httpx.Response(200, json={"balances": []})
+
+    monkeypatch.setattr(brokers, "transport", httpx.MockTransport(handler))
+    user = SimpleNamespace(id=1, password_hash=hasher.hash("pw"))
+    app.dependency_overrides[current_user] = lambda: user
+    body = {"broker": "binance_live", "label": "Mine", "api_key": "k" * 20, "api_secret": "s" * 20, "password": "pw"}
+    try:
+        c = TestClient(app)
+        monkeypatch.setattr(brokers.settings, "live_trading", False)
+        assert c.post("/api/v1/brokers/connect", json={**body, "accept_risk": True}).status_code == 403
+        monkeypatch.setattr(brokers.settings, "live_trading", True)
+        assert c.post("/api/v1/brokers/connect", json=body).status_code == 400  # no consent
+        assert c.post("/api/v1/brokers/connect", json={**body, "accept_risk": True}).status_code == 201
+        assert c.post("/api/v1/brokers/connect", json={**body, "accept_risk": True}).status_code == 409  # one only
+        assert c.get("/api/v1/brokers/accounts").json()[0]["broker"] == "binance_live"
+    finally:
+        app.dependency_overrides.clear()

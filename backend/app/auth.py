@@ -1,31 +1,34 @@
-from typing import Literal
-import secrets
+import logging, secrets
 from datetime import timedelta
 import pyotp
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from .config import settings
-from .db import get_db
+from .db import SessionLocal, get_db
 from .models import AuditLog, Role, Session, User, now
 from .notifications import notify
 from .security import (DUMMY_HASH, check_password, current_user, digest, fernet, hasher,
-                       make_token, rate_limit, read_token, require_role, send_mail, use_totp)
+                       make_token, rate_check, rate_clear, rate_fail, rate_limit, read_token, require_role,
+                       send_mail, use_totp)
 
 router = APIRouter(prefix="/api/v1")
 
 
 class Register(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=1, max_length=120)
+
+
+class AdminRegister(Register):
+    secret_code: str = Field(min_length=1, max_length=128)
 
 
 class Login(BaseModel):
     email: EmailStr
     password: str = Field(max_length=128)
     otp: str | None = None
-    portal: Literal["user", "admin"] = "user"
 
 
 class Token(BaseModel):
@@ -37,7 +40,7 @@ class Email(BaseModel):
 
 
 class Reset(Token):
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class Code(BaseModel):
@@ -76,23 +79,74 @@ def issue(db, response: Response, user: User, session: Session | None = None):
     return {"access_token": access, "token_type": "bearer"}
 
 
+def get_role(db, name):
+    return db.scalar(select(Role).where(Role.name == name)) or Role(name=name)
+
+
+def is_admin(user: User) -> bool:
+    return any(r.name in ("admin", "super_admin") for r in user.roles)
+
+
+@router.get("/status")
+def status(db=Depends(get_db)):
+    """Used by the sign-in page: reaching this proves frontend -> backend, the query proves backend -> database."""
+    try:
+        db.execute(text("SELECT 1"))
+        database = "ok"
+    except Exception:
+        database = "unreachable"
+    return {"backend": "ok", "database": database,
+            "email": "configured" if (settings.resend_api_key or settings.smtp_host) else "not configured",
+            "email_verification": settings.require_email_verification,
+            "admin_signup": bool(settings.admin_secret_code)}
+
+
 @router.post("/auth/register", status_code=202)
 def register(body: Register, request: Request, tasks: BackgroundTasks, db=Depends(get_db)):
-    rate_limit(f"reg:{request.client.host}", 5)
-    password_hash = hasher.hash(body.password)
-    if not find(db, body.email):
-        role = db.scalar(select(Role).where(Role.name == "trader")) or Role(name="trader")
-        user = User(email=body.email.lower(), password_hash=password_hash,
-                    full_name=body.full_name, roles=[role], verified=True)
-        if settings.owner_email and user.email == settings.owner_email.strip().lower():
-            sa = db.scalar(select(Role).where(Role.name == "super_admin")) or Role(name="super_admin")
-            if not db.scalar(select(User.id).join(User.roles).where(Role.name == "super_admin")):
-                user.roles.append(sa)  # first owner registration only
-        db.add(user)
-        db.flush()
-        audit(db, request, "register", user.id)
+    rate_limit(f"reg:{request.client.host}", 20, 600)
+    verify = settings.require_email_verification
+    if find(db, body.email):
+        if verify:  # do not reveal which addresses exist
+            return {"message": "If the address is new, a verification email has been sent.", "verified": False}
+        raise HTTPException(409, "An account with this email already exists. Please sign in instead.")
+    user = User(email=body.email.lower(), password_hash=hasher.hash(body.password),
+                full_name=body.full_name, verified=not verify, roles=[get_role(db, "trader")])
+    if settings.owner_email and user.email == settings.owner_email.strip().lower():
+        role = get_role(db, "super_admin")
+        if not db.scalar(select(User.id).join(User.roles).where(Role.name == "super_admin")):
+            user.roles.append(role)
+    db.add(user)
+    db.flush()
+    audit(db, request, "register", user.id)
+    db.commit()
+    if verify:
+        tasks.add_task(send_mail, user.email, "Verify your email",
+                       "Verification token:\n" + make_token("verify", 1440, sub=str(user.id)))
+        return {"message": "Account created. Check your email for the verification token.", "verified": False}
+    return {"message": "Account created.", "verified": True}
+
+
+@router.post("/auth/admin/register", status_code=202)
+def admin_register(body: AdminRegister, request: Request, db=Depends(get_db)):
+    """Separate administrator sign-up, protected by ADMIN_SECRET_CODE (set on the server)."""
+    if not settings.admin_secret_code:
+        raise HTTPException(403, "Administrator sign-up is turned off. Set ADMIN_SECRET_CODE on the server to use it.")
+    key = f"adminreg:{request.client.host}"
+    rate_check(key, 5, 600)
+    if not secrets.compare_digest(digest(body.secret_code), digest(settings.admin_secret_code)):
+        rate_fail(key)
+        audit(db, request, "admin_register_denied")
         db.commit()
-    return {"message": "Account created. You can log in now."}
+        raise HTTPException(403, "Wrong admin secret code")
+    if find(db, body.email):
+        raise HTTPException(409, "An account with this email already exists. Sign in, or ask the owner to promote it.")
+    user = User(email=body.email.lower(), password_hash=hasher.hash(body.password), full_name=body.full_name,
+                verified=True, roles=[get_role(db, "admin")])
+    db.add(user)
+    db.flush()
+    audit(db, request, "admin_register", user.id)
+    db.commit()
+    return {"message": "Administrator account created.", "verified": True}
 
 
 @router.post("/auth/verify-email")
@@ -102,32 +156,71 @@ def verify_email(body: Token, db=Depends(get_db)):
         raise HTTPException(401, "Invalid or expired token")
     user.verified = True
     if settings.owner_email and user.email == settings.owner_email.strip().lower():
-        role = db.scalar(select(Role).where(Role.name == "super_admin")) or Role(name="super_admin")
+        role = get_role(db, "super_admin")
         if role not in user.roles:  # safe: only whoever can read this inbox can verify it
             user.roles.append(role)
     db.commit()
     return {"message": "Email verified"}
 
 
-@router.post("/auth/login")
-def login(body: Login, request: Request, response: Response, db=Depends(get_db)):
-    rate_limit(f"login-ip:{request.client.host}", 20)
-    rate_limit(f"login:{body.email.lower()}", 5, 300)
+def do_login(body: Login, request: Request, response: Response, db, admin: bool):
+    ip_key, mail_key = f"login-ip:{request.client.host}", f"login:{admin}:{body.email.lower()}"
+    rate_check(ip_key, 30, 300)    # only FAILED attempts count, so normal use never locks you out
+    rate_check(mail_key, 8, 300)
     user = find(db, body.email)
     ok = check_password(user.password_hash if user else DUMMY_HASH, body.password)
-    if ok and user and user.is_active and user.verified:
-        is_admin = bool({r.name for r in user.roles} & {"admin", "super_admin"})
-        if body.portal == "admin" and not is_admin:
-            raise HTTPException(403, "This is not an administrator account")
-        if body.portal == "user" and is_admin:
-            raise HTTPException(403, "Administrators log in on the /admin page")
+    if ok and user and user.is_active and (user.verified or not settings.require_email_verification):
+        if is_admin(user) != admin:  # users and administrators have separate sign-in pages
+            raise HTTPException(403, "This is an administrator account. Use the admin sign-in page (/admin)."
+                                if not admin else "This account is not an administrator. Use the normal sign-in page.")
         if not user.totp_enabled or (body.otp and use_totp(user, body.otp)):
-            audit(db, request, "login", user.id)
+            rate_clear(mail_key)
+            audit(db, request, "admin_login" if admin else "login", user.id)
             return issue(db, response, user)
+        rate_fail(mail_key)
         raise HTTPException(401, "Two-factor code required or invalid")
+    rate_fail(ip_key)
+    rate_fail(mail_key)
     audit(db, request, "login_failed", user.id if user else None)
     db.commit()
-    raise HTTPException(401, "Invalid credentials or email not verified")
+    if ok and user and user.is_active:
+        raise HTTPException(401, "Please verify your email first (check your inbox for the token).")
+    raise HTTPException(401, "Wrong email or password")
+
+
+@router.post("/auth/login")
+def login(body: Login, request: Request, response: Response, db=Depends(get_db)):
+    return do_login(body, request, response, db, admin=False)
+
+
+@router.post("/auth/admin/login")
+def admin_login(body: Login, request: Request, response: Response, db=Depends(get_db)):
+    return do_login(body, request, response, db, admin=True)
+
+
+def seed_owner():
+    """At startup: make sure OWNER_EMAIL (with ADMIN_PASSWORD) exists as a verified Super Administrator."""
+    if not (settings.owner_email and settings.admin_password):
+        return
+    if len(settings.admin_password) < 8:
+        logging.warning("ADMIN_PASSWORD is shorter than 8 characters; owner account not created")
+        return
+    email = settings.owner_email.strip().lower()
+    with SessionLocal() as db:
+        user = find(db, email)
+        role = get_role(db, "super_admin")
+        if not user:
+            user = User(email=email, password_hash=hasher.hash(settings.admin_password),
+                        full_name=settings.admin_name, verified=True, roles=[role])
+            db.add(user)
+        elif role not in user.roles:  # existing normal account for the owner: promote it
+            user.roles = [role]
+            user.verified = True
+            user.password_hash = hasher.hash(settings.admin_password)
+        else:
+            return
+        db.commit()
+        logging.warning("Super administrator ready: %s", email)
 
 
 @router.post("/auth/refresh")
