@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "claude-sonnet-5-5"
     resend_api_key: str = ""  # email over HTTPS (Railway blocks SMTP on most plans); takes priority over SMTP_HOST
-    owner_email: str = ""  # this address becomes Super Administrator when its email is verified
+    owner_email: str = ""  # this address becomes Super Administrator
 
     @field_validator("database_url")
     @classmethod

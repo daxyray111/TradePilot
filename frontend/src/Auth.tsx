@@ -4,7 +4,6 @@ import { api, setAccess } from './api'
 const modes = {
   login: { title: 'Log in', fields: ['email', 'password', 'otp'], path: '/auth/login' },
   register: { title: 'Create account', fields: ['full_name', 'email', 'password'], path: '/auth/register' },
-  verify: { title: 'Verify email', fields: ['token'], path: '/auth/verify-email' },
   forgot: { title: 'Send reset token', fields: ['email'], path: '/auth/forgot-password' },
   reset: { title: 'Change password', fields: ['token', 'password'], path: '/auth/reset-password' },
 }
@@ -24,7 +23,7 @@ export default function Auth({ onLogin }: { onLogin: () => void }) {
       if (mode === 'login') { setAccess(data.access_token); onLogin() }
       else { // move to the next step and keep the message visible
         setMsg(data.message)
-        setMode(({ register: 'verify', verify: 'login', forgot: 'reset', reset: 'login' } as const)[mode])
+        setMode(({ register: 'login', forgot: 'reset', reset: 'login' } as const)[mode])
       }
     } catch (err) { setMsg((err as Error).message) }
     setBusy(false)
@@ -41,7 +40,7 @@ export default function Auth({ onLogin }: { onLogin: () => void }) {
         ))}
         <button className="btn w-full" disabled={busy}>{m.title}</button>
         <p role="status" className="text-sm">{msg}</p>
-        {import.meta.env.DEV && (mode === 'verify' || mode === 'reset') &&
+        {import.meta.env.DEV && mode === 'reset' &&
           <p className="text-sm text-mist">Testing on your computer without email set up? Open the newest file in backend/outbox and copy the token.</p>}
         <div className="flex flex-wrap gap-3 text-sm">
           {(Object.keys(modes) as (keyof typeof modes)[]).filter(k => k !== mode).map(k => (

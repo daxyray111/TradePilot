@@ -81,14 +81,16 @@ def register(body: Register, request: Request, tasks: BackgroundTasks, db=Depend
     if not find(db, body.email):
         role = db.scalar(select(Role).where(Role.name == "trader")) or Role(name="trader")
         user = User(email=body.email.lower(), password_hash=password_hash,
-                    full_name=body.full_name, roles=[role])
+                    full_name=body.full_name, roles=[role], verified=True)
+        if settings.owner_email and user.email == settings.owner_email.strip().lower():
+            sa = db.scalar(select(Role).where(Role.name == "super_admin")) or Role(name="super_admin")
+            if not db.scalar(select(User.id).join(User.roles).where(Role.name == "super_admin")):
+                user.roles.append(sa)  # first owner registration only
         db.add(user)
         db.flush()
         audit(db, request, "register", user.id)
         db.commit()
-        tasks.add_task(send_mail, user.email, "Verify your email",
-                       "Verification token:\n" + make_token("verify", 1440, sub=str(user.id)))
-    return {"message": "If the address is new, a verification email has been sent."}
+    return {"message": "Account created. You can log in now."}
 
 
 @router.post("/auth/verify-email")
