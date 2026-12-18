@@ -1,3 +1,4 @@
+from typing import Literal
 import secrets
 from datetime import timedelta
 import pyotp
@@ -24,6 +25,7 @@ class Login(BaseModel):
     email: EmailStr
     password: str = Field(max_length=128)
     otp: str | None = None
+    portal: Literal["user", "admin"] = "user"
 
 
 class Token(BaseModel):
@@ -114,6 +116,11 @@ def login(body: Login, request: Request, response: Response, db=Depends(get_db))
     user = find(db, body.email)
     ok = check_password(user.password_hash if user else DUMMY_HASH, body.password)
     if ok and user and user.is_active and user.verified:
+        is_admin = bool({r.name for r in user.roles} & {"admin", "super_admin"})
+        if body.portal == "admin" and not is_admin:
+            raise HTTPException(403, "This is not an administrator account")
+        if body.portal == "user" and is_admin:
+            raise HTTPException(403, "Administrators log in on the /admin page")
         if not user.totp_enabled or (body.otp and use_totp(user, body.otp)):
             audit(db, request, "login", user.id)
             return issue(db, response, user)
