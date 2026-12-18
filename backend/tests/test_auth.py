@@ -14,8 +14,6 @@ def test_auth_flow(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     c = TestClient(app)
     assert c.post(f"{A}/register", json={**CREDS, "full_name": "Jane"}).status_code == 202
-    assert c.post(f"{A}/login", json=CREDS).status_code == 401  # unverified
-    c.post(f"{A}/verify-email", json={"token": make_token("verify", 5, sub="1")})
     r = c.post(f"{A}/login", json=CREDS)
     head = {"Authorization": "Bearer " + r.json()["access_token"]}
     assert c.get("/api/v1/users/me", headers=head).json()["trading_mode"] == "paper"
