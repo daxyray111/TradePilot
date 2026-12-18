@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, setAccess } from './api'
 
-// Two separate pages: "/" for traders and "/admin" for administrators.
-const isAdminPage = () => window.location.pathname.replace(/\/+$/, '') === '/admin'
+// "/" is for traders; "/owner" is the separate administrator portal.
+const isAdminPage = () => ['/owner', '/admin'].includes(window.location.pathname.replace(/\/+$/, ''))
 
 type Mode = 'login' | 'register' | 'verify' | 'forgot' | 'reset'
 const labels: Record<string, string> = {
@@ -111,7 +111,7 @@ export default function Auth({ onLogin }: { onLogin: () => void }) {
           {mode !== 'login' && mode !== 'register' && (
             <button type="button" className="link" onClick={() => go('login')}>Back to sign in</button>
           )}
-          <a className="link ml-auto" href={admin ? '/' : '/admin'}>{admin ? 'Trader sign in' : 'Administrator? Sign in here'}</a>
+          <a className="link ml-auto" href={admin ? '/' : '/owner'}>{admin ? 'Trader sign in' : 'Administrator? Sign in here'}</a>
         </div>
         <Status />
       </form>
